@@ -33,8 +33,8 @@ Minecraft 1.21.1 (NeoForge) 向けチャンク先行ロードMOD。
 
 ## コマンド（op権限）
 
-- `/conechunkloader status` — 現在のセッション数・発行済みチケット数・一時停止状態を表示
-- `/conechunkloader autotest start <速度> <秒数>` / `stop` — 仮想プレイヤーによる無人テスト（開発用）
+- `/conechunks status` — 現在のセッション数・発行済みチケット数・一時停止状態を表示
+- `/conechunks autotest start <速度> <秒数>` / `stop` — 仮想プレイヤーによる無人テスト（開発用）
 
 ## ビルド
 
