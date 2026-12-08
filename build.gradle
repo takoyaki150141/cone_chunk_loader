@@ -27,6 +27,10 @@ runs {
         if (project.hasProperty('conechunkloader.autotest')) {
             systemProperty 'conechunkloader.autotest', project.property('conechunkloader.autotest')
         }
+        // MSPT常時ログ: gradlew runServer -Pconechunkloader.msptlog=true
+        if (project.hasProperty('conechunkloader.msptlog')) {
+            systemProperty 'conechunkloader.msptlog', project.property('conechunkloader.msptlog')
+        }
     }
     client {
         systemProperty 'forge.enabledGameTestNamespaces', project.mod_id

@@ -109,6 +109,15 @@ public final class ConeTicketManager {
         return totalIssued;
     }
 
+    /** 全セッションの発行済み台帳の合計（実チケット数の近似値）。 */
+    public int totalLive() {
+        int sum = 0;
+        for (Session s : sessions.values()) {
+            sum += s.issued.size();
+        }
+        return sum;
+    }
+
     public boolean isPaused() {
         return lastUpdatePaused;
     }

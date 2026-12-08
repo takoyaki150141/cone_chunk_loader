@@ -1,13 +1,12 @@
 /**
  * 案B: 実ネットワーク接続による ConeChunkLoader 検証 bot。
  *
- * 使い方（先にサーバー側の準備。詳細は README.md）:
+ * 使い方（サーバーは offline-mode + ConeBot が op 済みであること。詳細は README.md）:
  *   node autobot.mjs [host] [port] [speedBps] [seconds] [yaw]
  *
- * - オフラインモードのローカルサーバーに ConeBot として参加する。
- * - クリエイティブに自分で切り替え（ops.json に事前登録が必要）、
- *   yaw 方向へ speed b/s で直進する。
- * - 受信したチャンクパケット数と期間内の統計をログに出す。
+ * - ConeBot として参加し、クリエイティブに切り替えて yaw 方向へ speed b/s で直進する。
+ * - 受信チャンクパケット数を記録し、飛行終了後に /stop でサーバーを止めて終了する。
+ * - サーバー起動を待つため、接続はリトライする。
  */
 import mineflayer from 'mineflayer'
 
@@ -25,66 +24,100 @@ const dirZ = Math.cos(rad)
 let chunksReceived = 0
 let chunksBytes = 0
 let posWrites = 0
-let lastReport = Date.now()
-let reportChunks = 0
+let flightStartMs = 0
 
-const bot = mineflayer.createBot({
-  host,
-  port,
-  username: 'ConeBot',
-  version: '1.21.1',
-  auth: 'offline',
-})
+let bot
+tryConnect()
 
-bot.on('login', () => {
-  console.log(`[bot] login ok: ${host}:${port}`)
-})
+function tryConnect(attempt = 1) {
+  if (attempt > 60) {
+    console.log('[bot] 接続リトライ上限に到達。終了します')
+    process.exit(1)
+  }
+  console.log(`[bot] 接続試行 ${attempt}/60 -> ${host}:${port}`)
+  bot = mineflayer.createBot({
+    host,
+    port,
+    username: 'ConeBot',
+    version: '1.21.1',
+    auth: 'offline',
+  })
+  // サーバー起動前は接続が弾かれるのでリトライ
+  bot.on('error', (err) => {
+    const msg = String(err?.message ?? err)
+    if (attempt <= 60 && /ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(msg)) {
+      setTimeout(() => tryConnect(attempt + 1), 3000)
+    } else {
+      console.log(`[bot] ERROR: ${msg}`)
+    }
+  })
+  if (attempt === 1) wire()
+}
 
-bot.on('spawn', () => {
-  const p = bot.entity.position
-  console.log(`[bot] spawn at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) gamemode=${bot.game.gameMode}`)
-  bot.chat('/gamemode creative')
-  setTimeout(() => startFlight(p), 1000)
-})
+function wire() {
+  bot.on('login', () => console.log(`[bot] login ok: ${host}:${port}`))
 
-bot.on('message', (msg) => {
-  const s = msg.toString()
-  if (s && !s.startsWith('<')) console.log(`[bot] << ${s}`)
-})
+  bot.on('spawn', () => {
+    const p = bot.entity.position
+    console.log(`[bot] spawn at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) gamemode=${bot.game.gameMode}`)
+    bot.chat('/gamemode creative')
+    setTimeout(() => startFlight(p), 2000)
+  })
 
-bot.on('kicked', (reason) => console.log(`[bot] KICKED: ${reason}`))
-bot.on('error', (err) => console.log(`[bot] ERROR: ${err.message}`))
-bot.on('end', (reason) => {
-  console.log(`[bot] end: ${reason}`)
-  printSummary()
-  process.exit(0)
-})
+  bot.on('message', (msg) => {
+    const s = msg.toString()
+    if (s) console.log(`[bot] << ${s}`)
+  })
+
+  bot.on('kicked', (reason) => console.log(`[bot] KICKED: ${reason}`))
+  bot.on('end', (reason) => {
+    console.log(`[bot] end: ${reason}`)
+    printSummary()
+    process.exit(0)
+  })
+
+  bot._client.on('map_chunk', (data) => {
+    chunksReceived++
+    chunksBytes += data?.chunkData?.length ?? 0
+  })
+}
 
 function startFlight(spawnPos) {
-  // クリエイティブ確認
   if (bot.game.gameMode !== 'creative') {
-    console.log('[bot] creativeに切り替えられなかった。 Survivalのまま移動するとサーバーに蹴られる可能性がある')
+    console.log(`[bot] 警告: gamemode=${bot.game.gameMode}（creativeでない。サバイバル飛行はkickされる恐れ）`)
   }
-  // 物理シミュレーションを止め、位置を直接書いて進める
   bot.physicsEnabled = false
-  const y = Math.max(spawnPos.y, 100) // 地形衝突を避けて高めを飛ぶ
+  const y = Math.max(spawnPos.y + 8, 100) // 地形衝突を避けて高めを飛ぶ
   const startX = spawnPos.x
   const startZ = spawnPos.z
-  const t0 = Date.now()
+  flightStartMs = Date.now()
 
   console.log(`[bot] flight start: ${speedBps} b/s for ${durationSec}s dir=(${dirX.toFixed(3)}, ${dirZ.toFixed(3)})`)
 
+  let lastReport = flightStartMs
+  let lastReportChunks = 0
+
   const timer = setInterval(() => {
-    const elapsed = (Date.now() - t0) / 1000
+    const now = Date.now()
+    const elapsed = (now - flightStartMs) / 1000
     const dist = speedBps * elapsed
-    const x = startX + dirX * dist
-    const z = startZ + dirZ * dist
-    writePosition(x, y, z)
-    report()
+    writePosition(startX + dirX * dist, y, startZ + dirZ * dist)
+
+    if (now - lastReport >= 5000) {
+      const cps = (chunksReceived - lastReportChunks) / ((now - lastReport) / 1000)
+      console.log(
+        `[bot] t=${elapsed.toFixed(0)}s chunks=${chunksReceived} (+${cps.toFixed(0)}/s, ${(chunksBytes / 1e6).toFixed(1)}MB) posWrites=${posWrites}`,
+      )
+      lastReport = now
+      lastReportChunks = chunksReceived
+    }
     if (elapsed >= durationSec) {
-      console.log('[bot] flight done')
+      console.log('[bot] flight done -> /stop')
       clearInterval(timer)
-      bot.quit()
+      printSummary()
+      bot.chat('/stop')
+      // サーバー停止を拾えなかった場合の保険
+      setTimeout(() => process.exit(0), 15000)
     }
   }, 50)
 }
@@ -99,32 +132,10 @@ function writePosition(x, y, z) {
   }
 }
 
-bot._client.on('map_chunk', (data) => {
-  chunksReceived++
-  chunksBytes += data?.chunkData?.length ?? 0
-})
-
-function report() {
-  const now = Date.now()
-  if (now - lastReport < 5000) return
-  const dt = (now - lastReport) / 1000
-  const cps = (chunksReceived - reportChunks) / dt
-  console.log(
-    `[bot] t=${((now - Date.now()) * 0 + (now - t0known(now)) / 1000).toFixed(0)}s chunks=${chunksReceived} (+${cps.toFixed(0)}/s, ${(chunksBytes / 1e6).toFixed(1)}MB) posWrites=${posWrites}`,
-  )
-  lastReport = now
-  reportChunks = chunksReceived
-}
-
-// report用の開始時刻参照
-let t0Ref = 0
-function t0known(now) {
-  return t0Ref || (t0Ref = now)
-}
-
 function printSummary() {
-  console.log('=== [bot] サマリ ===')
+  const sec = flightStartMs ? (Date.now() - flightStartMs) / 1000 : 0
+  console.log('=== [bot] summary ===')
   console.log(`受信チャンクパケット: ${chunksReceived} (${(chunksBytes / 1e6).toFixed(2)} MB)`)
-  console.log(`送信positionパケット: ${posWrites}`)
+  console.log(`送信positionパケット: ${posWrites} (飛行${sec.toFixed(0)}秒)`)
   console.log('=====================')
 }

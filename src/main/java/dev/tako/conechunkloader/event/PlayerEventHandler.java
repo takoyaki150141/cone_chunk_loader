@@ -3,6 +3,7 @@ package dev.tako.conechunkloader.event;
 import dev.tako.conechunkloader.ConeChunkLoader;
 import dev.tako.conechunkloader.config.ModConfig;
 import dev.tako.conechunkloader.debug.AutoTestController;
+import dev.tako.conechunkloader.debug.MsptMonitor;
 import dev.tako.conechunkloader.motion.ConeShape;
 import dev.tako.conechunkloader.motion.PlayerMotionTracker;
 import dev.tako.conechunkloader.tickets.ConeTicketManager;
@@ -37,6 +38,10 @@ public final class PlayerEventHandler {
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
+        int tick = event.getServer().getTickCount();
+        // MSPTモニターは enabled 設定に依存せず常時計測（A/B比較のベースライン用）
+        MsptMonitor.INSTANCE.serverTick(event.getServer(), tick);
+
         if (!ModConfig.ENABLED.get()) {
             return;
         }
@@ -49,7 +54,6 @@ public final class PlayerEventHandler {
             AutoTestController.INSTANCE.finishAndCleanup(tracker, manager);
         }
 
-        int tick = event.getServer().getTickCount();
         if (tick % ModConfig.TICK_INTERVAL.get() != 0) {
             return;
         }
