@@ -19,6 +19,10 @@ runs {
         systemProperty 'forge.logging.markers', 'REGISTRIES'
         systemProperty 'forge.logging.console.level', 'info'
         modSource project.sourceSets.main
+        // 無人自動テスト: gradlew runServer -Pconechunkloader.autotest=<速度>,<秒数>[,<yaw>]
+        if (project.hasProperty('conechunkloader.autotest')) {
+            systemProperty 'conechunkloader.autotest', project.property('conechunkloader.autotest')
+        }
     }
     client {
         systemProperty 'forge.enabledGameTestNamespaces', project.mod_id

@@ -32,13 +32,21 @@
 
 ## 4. チケット設計
 
-- `TicketType<UUID>` をMOD初期化時に作成（キー=プレイヤーUUID、期限つき・既定100ティック）。
+- `TicketType<UUID>` を初回使用時に作成（キー=プレイヤーUUID、期限つき・既定100ティック）。
   再追加で期限が更新されるため、毎回の再発行がそのままキープアライブになる。
-- レベルは**フルチャンク相当・非ティック**（遠方でMOB湧きやランダムティックを起こさない）。
-  具体値は実装時に `ChunkLevel` 定数と照合して確定。
-- 経路: `ServerChunkCache.distanceManager.addTicket(...)`。
-  private メンバのため AccessWidener で公開する。
-- 後始末: ログアウト・ディメンション移動でトラッカー破棄。チケットは期限で自然消滅（二重の安全網）。
+- レベルは**フルチャンク相当・非ティック = 33**。
+  1.21.1では `ChunkLevel.FULL_CHUNK_LEVEL` が private 定数のため、同値を再定義して使用する。
+- 経路: `level.getChunkSource().chunkMap.getDistanceManager().addTicket(type, pos, 33, uuid)`。
+  1.21.1の実測（decompile済みvanillaソース確認）で次はすべて public:
+  `ServerChunkCache.chunkMap` / `ChunkMap.getDistanceManager()` / `DistanceManager.addTicket/removeTicket(TicketType, ChunkPos, int, T)`。
+  **Access Transformer / Access Widener は不要。**
+  ただし `ServerChunkCache.distanceManager` フィールド自体は private なのでフィールド直参照はしない。
+- 期限の仕組み: `Ticket` は `createdTick` を持ち、`DistanceManager.purgeStaleTickets` が毎ティック
+  `ticketTickCounter - createdTick > timeout` で除去する。`addTicket` は都度 `setCreatedTick` を
+  上書きするため、再追加＝期限更新。
+- 扇形から外れたチャンクは明示削除せず自然期限に任せる。ログアウト時のみ
+  `removeTicket` で即時回収する（ディメンション移動は旧レベルのチケットが自然消滅）。
+- 後始末: ログアウトで台帳破棄＋即時回収、次元移動で台帳張り直し。チケット期限が二重の安全網。
 
 ## 5. 設定（SERVER config、既定値）
 
@@ -72,7 +80,7 @@
 
 ```
 cone_chunk_loader/
-├── build.gradle                    # ModDevGradle / NeoForge 21.1.x / Java 21
+├── build.gradle                    # NeoGradle 7 (net.neoforged.gradle.userdev) / NeoForge 21.1.x / Java 21
 ├── gradle.properties               # modid・バージョン・依存固定
 ├── settings.gradle
 └── src/main/
@@ -84,32 +92,49 @@ cone_chunk_loader/
     │   │   ├── PlayerMotionTracker.java  # 位置差分→速度/方向EMA、テレポート検知
     │   │   └── ConeShape.java      # 扇形のチャンク列挙・優先順位付け・角パディング
     │   ├── tickets/
-    │   │   ├── ConeTicketType.java # TicketType 登録（UUID キー、期限つき）
+    │   │   ├── ConeTicketType.java # TicketType（UUID キー、期限つき、初回使用時生成）
     │   │   └── ConeTicketManager.java    # 望ましい集合と発行済みの差分管理・発行制限・負荷軽減
     │   ├── command/
-    │   │   └── ConeCommands.java   # /conechunks status|toggle|reload
-    │   └── event/
-    │       └── PlayerEventHandler.java   # tick・ログイン・ログアウト・次元移動
+    │   │   └── ConeCommands.java   # /conechunks status|autotest start|stop
+    │   ├── event/
+    │   │   └── PlayerEventHandler.java   # tick・ログイン・ログアウト・次元移動
+    │   └── debug/
+    │       └── AutoTestController.java   # 仮想プレイヤー自動テスト（下記「12.」）
     └── resources/
-        ├── META-INF/neoforge.mods.toml
-        └── conechunkloader.accesswidener
+        └── META-INF/neoforge.mods.toml
 ```
 
 ## 9. 環境
 
-- JDK 21 / NeoForge 21.1.x（実装時点の最新に固定）/ ModDevGradle
+- JDK 21 / NeoForge 21.1.x（実装時点の最新に固定）/ NeoGradle 7
 - modid: `conechunkloader`
 
 ## 10. マイルストーンと検証
 
 | 段階 | 内容 | 検証方法 |
 |---|---|---|
-| M1 | スケルトン（ビルド・起動・設定・AW適用） | ゲームが起動しMODが読み込まれる |
-| M2 | 速度・方向推定 | デバッグ出力で飛行/徒歩/テレポート時の値を確認 |
-| M3 | 扇形チケット + status コマンド | 飛行中にアクティブチケット数が速度に応じて増える |
+| M1 | スケルトン（ビルド・起動・設定） | ✅ 完了（ビルド成功、コミット済み） |
+| M2 | 速度・方向推定 | ✅ 実装済み。仮想プレイヤーで検証 |
+| M3 | 扇形チケット + status コマンド | ✅ 実装済み。仮想プレイヤーで検証 |
 | M4 | 負荷軽減・仕上げ・README | Sparkで ON/OFF 比較、未生成領域への飛行でMSPT尖りの差を確認 |
 
 検証プロトコル（M4）:
 1. 事前生成なしのワールドで、未生成領域へクリエイティブ飛行（エリトラ相当の速度）
 2. `/conechunks toggle` でON/OFFを切り替え、SparkのMSPTグラフを比較
 3. 扇形範囲の端で地形が「先に用意されている」ことを目視確認
+
+## 12. 仮想プレイヤー自動テスト（案A）
+
+クライアント不要で M2/M3 の機能を検証するサーバー内ハーネス。
+
+- 実エンティティなし。UUID＋位置のみの仮想移動体を毎ティック進め、実プレイヤーと
+  同一のパイプライン（計測→扇形→チケット）に通す。
+- 実クライアントのチャンク送信・描画は検証対象外（vanilla領域で、本MODは改変しない）。
+- 開始方法:
+  - コマンド: `/conechunks autotest start <速度b/s> <秒数> [yaw]` / `stop`
+  - 無人実行: `gradlew runServer -Pconechunkloader.autotest=<速度>,<秒数>[,<yaw>]`
+    （スポーンから開始、終了後にサマリ→テレポート検知確認→後始末→サーバー自動終了）
+- 測定項目: 推定速度/方向の真値誤差、扇形チャンク数、新規発行数/更新、MSPT、
+  前方チャンクのFULL到達率（`getChunk(cx, cz, FULL, false)`）
+- テレポート検知は終了時に1024ブロックのジャンプを1回挿入して cooling に入ることを確認する。
+- より本番に近い検証（実ネットワーク接続）は Mineflayer bot（案B）で補完する。
