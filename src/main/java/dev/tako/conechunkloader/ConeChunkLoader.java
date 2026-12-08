@@ -3,6 +3,8 @@ package dev.tako.conechunkloader;
 import dev.tako.conechunkloader.command.ConeCommands;
 import dev.tako.conechunkloader.config.ModConfig;
 import dev.tako.conechunkloader.event.PlayerEventHandler;
+import dev.tako.conechunkloader.motion.PlayerMotionTracker;
+import dev.tako.conechunkloader.tickets.ConeTicketManager;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -20,6 +22,10 @@ import org.slf4j.LoggerFactory;
 public final class ConeChunkLoader {
     public static final String MOD_ID = "conechunkloader";
     public static final Logger LOGGER = LoggerFactory.getLogger("ConeChunkLoader");
+
+    /** パイプラインの中核。サーバースレッド専用。 */
+    public static final PlayerMotionTracker MOTION_TRACKER = new PlayerMotionTracker();
+    public static final ConeTicketManager TICKET_MANAGER = new ConeTicketManager();
 
     public ConeChunkLoader(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, ModConfig.SPEC);
