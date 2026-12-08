@@ -20,6 +20,14 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $serverDir = Join-Path $root 'runs\server'
 
+# --- 0. clean up leftovers from previous runs ---
+$listener = Get-NetTCPConnection -LocalPort 25565 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($listener) {
+  Write-Host "[abtest] port 25565 is held by pid=$($listener.OwningProcess), killing it"
+  Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
+}
+
 # --- 1. fresh world + fixed seed ---
 $world = Join-Path $serverDir 'world'
 if (Test-Path $world) { Remove-Item -Recurse -Force $world }
@@ -32,21 +40,21 @@ $lines = $lines | ForEach-Object {
 if (-not $found) { $lines += "level-seed=$Seed" }
 Set-Content -Path $props -Value $lines -Encoding ascii
 
-# --- 2. config enabled flag ---
+# --- 2. config enabled flag (write UTF-8 WITHOUT BOM; BOM breaks night-config) ---
 $cfg = Join-Path $serverDir 'config\conechunkloader-server.toml'
 $enabledVal = 'false'
 if ($Mode -eq 'on') { $enabledVal = 'true' }
 $content = Get-Content $cfg -Raw -Encoding utf8
 $content = $content -replace '(?m)^enabled\s*=\s*(true|false)', "enabled = $enabledVal"
-Set-Content -Path $cfg -Value $content -Encoding utf8 -NoNewline
+[System.IO.File]::WriteAllText($cfg, $content, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "[abtest] mode=$Mode speed=$Speed bps seconds=$Seconds seed=$Seed enabled=$enabledVal"
 
 # --- 3. start server in background ---
 $srvLog = "runserver_$Mode.log"
 $srvPath = Join-Path $root $srvLog
-if (Test-Path $srvPath) { Remove-Item $srvPath }
+if (Test-Path $srvPath) { Remove-Item $srvPath -ErrorAction SilentlyContinue }
 $server = Start-Process -FilePath 'cmd.exe' `
-  -ArgumentList "/c set JAVA_HOME=C:\tools\jdk21&& gradlew.bat runServer -Pconechunkloader.msptlog=true --console=plain > $srvLog 2>&1" `
+  -ArgumentList "/c set JAVA_HOME=C:\tools\jdk21&& gradlew.bat runServer --no-daemon -Pconechunkloader.msptlog=true --console=plain > $srvLog 2>&1" `
   -WorkingDirectory $root -PassThru -WindowStyle Hidden
 Write-Host "[abtest] server starting (pid=$($server.Id))..."
 
@@ -55,10 +63,17 @@ $botLog = Join-Path $root "bot_$Mode.log"
 node bot/autobot.mjs 127.0.0.1 25565 $Speed $Seconds 0 2>&1 | Tee-Object -FilePath $botLog
 
 # --- 5. wait for server exit ---
-$done = Wait-Process -Id $server.Id -Timeout 180 -ErrorAction SilentlyContinue
-if (-not $done) {
+# Wait-Process returns null even on success, so it cannot be used as a flag.
+# Use Process.WaitForExit(ms) which returns $true/$false properly.
+$exited = $server.WaitForExit(180000)
+if (-not $exited) {
   Write-Host '[abtest] WARN: server did not exit in 180s, killing it'
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+  # killing the cmd wrapper leaves the java child alive; kill the port holder too
+  $listener = Get-NetTCPConnection -LocalPort 25565 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($listener) {
+    Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # --- 6. summary ---

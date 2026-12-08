@@ -25,15 +25,42 @@ let chunksReceived = 0
 let chunksBytes = 0
 let posWrites = 0
 let flightStartMs = 0
+let loggedIn = false
+let attempt = 0
+let retryScheduled = false
 
 let bot
 tryConnect()
 
-function tryConnect(attempt = 1) {
-  if (attempt > 60) {
+// サーバー起動前の接続拒否を未捕捉例外も含めて一律リトライに集約する
+process.on('uncaughtException', (err) => {
+  const msg = String(err?.message ?? err)
+  if (/ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(msg)) {
+    scheduleRetry(`uncaught: ${msg}`)
+  } else {
+    console.log(`[bot] FATAL: ${msg}`)
+    process.exit(1)
+  }
+})
+
+function scheduleRetry(reason) {
+  if (retryScheduled || loggedIn) {
+    return
+  }
+  if (attempt >= 60) {
     console.log('[bot] 接続リトライ上限に到達。終了します')
     process.exit(1)
   }
+  retryScheduled = true
+  console.log(`[bot] ${reason} - retry in 3s`)
+  setTimeout(() => {
+    retryScheduled = false
+    tryConnect()
+  }, 3000)
+}
+
+function tryConnect() {
+  attempt++
   console.log(`[bot] 接続試行 ${attempt}/60 -> ${host}:${port}`)
   bot = mineflayer.createBot({
     host,
@@ -42,20 +69,15 @@ function tryConnect(attempt = 1) {
     version: '1.21.1',
     auth: 'offline',
   })
-  // サーバー起動前は接続が弾かれるのでリトライ
-  bot.on('error', (err) => {
-    const msg = String(err?.message ?? err)
-    if (attempt <= 60 && /ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(msg)) {
-      setTimeout(() => tryConnect(attempt + 1), 3000)
-    } else {
-      console.log(`[bot] ERROR: ${msg}`)
-    }
-  })
-  if (attempt === 1) wire()
+  bot.on('error', (err) => scheduleRetry(`error: ${String(err?.message ?? err)}`))
+  wire()
 }
 
 function wire() {
-  bot.on('login', () => console.log(`[bot] login ok: ${host}:${port}`))
+  bot.on('login', () => {
+    loggedIn = true
+    console.log(`[bot] login ok: ${host}:${port}`)
+  })
 
   bot.on('spawn', () => {
     const p = bot.entity.position
@@ -71,6 +93,11 @@ function wire() {
 
   bot.on('kicked', (reason) => console.log(`[bot] KICKED: ${reason}`))
   bot.on('end', (reason) => {
+    if (!loggedIn) {
+      // 接続確立前の切断（サーバー起動待ち）はリトライに委ねる
+      scheduleRetry(`not logged in yet (end: ${reason})`)
+      return
+    }
     console.log(`[bot] end: ${reason}`)
     printSummary()
     process.exit(0)
@@ -96,12 +123,33 @@ function startFlight(spawnPos) {
 
   let lastReport = flightStartMs
   let lastReportChunks = 0
+  // 送信済み時刻（秒）。setIntervalはイベントループ詰まりで発火が間引かれるため、
+  // 時刻ベースで補完して1パケットあたりの移動量を小さく保つ（そうしないと
+  // サーバーからは1秒=33ブロックのテレポートに見え、A/Bテストが unfair になる）
+  let sentUntil = 0
+  const STEP_SEC = 0.05
+  const MAX_CATCHUP = 40
 
   const timer = setInterval(() => {
     const now = Date.now()
     const elapsed = (now - flightStartMs) / 1000
-    const dist = speedBps * elapsed
-    writePosition(startX + dirX * dist, y, startZ + dirZ * dist)
+    if (elapsed >= durationSec) {
+      console.log('[bot] flight done -> /stop')
+      clearInterval(timer)
+      printSummary()
+      bot.chat('/stop')
+      // サーバー停止を拾えなかった場合の保険
+      setTimeout(() => process.exit(0), 15000)
+      return
+    }
+    // 遅延分を小刻みのパケットで追い越す
+    let sent = 0
+    while (sentUntil < elapsed && sent < MAX_CATCHUP) {
+      sentUntil = Math.min(sentUntil + STEP_SEC, elapsed)
+      const dist = speedBps * sentUntil
+      writePosition(startX + dirX * dist, y, startZ + dirZ * dist)
+      sent++
+    }
 
     if (now - lastReport >= 5000) {
       const cps = (chunksReceived - lastReportChunks) / ((now - lastReport) / 1000)
@@ -110,14 +158,6 @@ function startFlight(spawnPos) {
       )
       lastReport = now
       lastReportChunks = chunksReceived
-    }
-    if (elapsed >= durationSec) {
-      console.log('[bot] flight done -> /stop')
-      clearInterval(timer)
-      printSummary()
-      bot.chat('/stop')
-      // サーバー停止を拾えなかった場合の保険
-      setTimeout(() => process.exit(0), 15000)
     }
   }, 50)
 }
