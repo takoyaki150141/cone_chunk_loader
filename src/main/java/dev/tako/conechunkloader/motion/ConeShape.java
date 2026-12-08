@@ -27,6 +27,13 @@ public final class ConeShape {
      */
     public static long[] enumerate(double playerX, double playerZ, double dirX, double dirZ,
                                    double range, double apertureDegrees) {
+        // 非有限・非正の入力では空を返す（NaNは比較が常にfalseになり全チャンクが
+        // 判定を通過してしまうため、防御として先に落とす）
+        if (!Double.isFinite(playerX) || !Double.isFinite(playerZ)
+                || !Double.isFinite(dirX) || !Double.isFinite(dirZ)
+                || !(range > 0.0) || !Double.isFinite(apertureDegrees)) {
+            return new long[0];
+        }
         int centerChunkX = ((int) Math.floor(playerX)) >> 4;
         int centerChunkZ = ((int) Math.floor(playerZ)) >> 4;
         int r = (int) Math.ceil(range);

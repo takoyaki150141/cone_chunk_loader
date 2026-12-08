@@ -40,6 +40,10 @@ public final class PlayerMotionTracker {
 
     /** 毎ティックの計測。現在位置を渡し、平滑化済み推定値を返す。 */
     public Motion update(UUID id, double x, double z) {
+        // 非有限な位置は無視する（1度混入するとEMAが永久に汚染される）
+        if (!Double.isFinite(x) || !Double.isFinite(z)) {
+            return peek(id);
+        }
         Data d = players.computeIfAbsent(id, k -> new Data());
         if (d.cooldown > 0) {
             d.cooldown--;

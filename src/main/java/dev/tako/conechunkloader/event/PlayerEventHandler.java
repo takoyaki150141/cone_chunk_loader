@@ -80,6 +80,12 @@ public final class PlayerEventHandler {
 
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        // このイベントはクライアント側（シングルプレイのLocalPlayer）でも発火する。
+        // クライアントスレッドからサーバー状態（台帳・DistanceManager）を触ると
+        // レースで壊れ、SERVER config未ロードのConfigValue.get()は例外を出す。
+        if (event.getEntity().level().isClientSide()) {
+            return;
+        }
         UUID id = event.getEntity().getUUID();
         ConeChunkLoader.MOTION_TRACKER.remove(id);
         ConeChunkLoader.TICKET_MANAGER.removeAll(id);
@@ -87,6 +93,9 @@ public final class PlayerEventHandler {
 
     @SubscribeEvent
     public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity().level().isClientSide()) {
+            return;
+        }
         // 旧ディメンションのチケットは期限で自然消滅に任せ、推定だけ張り直す
         ConeChunkLoader.MOTION_TRACKER.remove(event.getEntity().getUUID());
     }
