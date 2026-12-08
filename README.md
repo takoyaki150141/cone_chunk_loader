@@ -34,7 +34,7 @@ Minecraft 1.21.1 (NeoForge) 向けチャンク先行ロードMOD。
 ## コマンド（op権限）
 
 - `/conechunkloader status` — 現在のセッション数・発行済みチケット数・一時停止状態を表示
-- `/conechunkloader autotest start <速度> <秒数>` / `stop` — 仮想プレイヤーによる無人テスト（後述）
+- `/conechunkloader autotest start <速度> <秒数>` / `stop` — 仮想プレイヤーによる無人テスト（開発用）
 
 ## ビルド
 
@@ -48,19 +48,7 @@ cmd /c "set JAVA_HOME=C:\tools\jdk21&& gradlew.bat build --console=plain"
 
 ## テスト
 
-### 案A: 仮想プレイヤー（無人・単体検証）
-
-実プレイヤーを介さず、サーバー内部で仮想の移動者を動かしてパイプライン全体を検証する。
-
-```bat
-gradlew.bat runServer -Pconechunkloader.autotest=33,60 --console=plain
-```
-
-`-Pconechunkloader.autotest=<速度b/s>,<秒数>[,<yaw度>]`。テスト終了後に自動でサーバーを終了する。`[AutoTest]` ログに速度推定・扇形チャンク数・発行数・MSPT・前方FULL率が出る。
-
-### 案B: Mineflayer bot（実ネットワーク・A/B比較）
-
-本物のプレイヤーとしてローカルサーバーに参加し、直進することで実運用経路（パケット・プレイヤーチケット・チャンク送信）を通して検証する。詳細は [bot/README.md](bot/README.md)。
+Mineflayer bot がローカルサーバーに本物のプレイヤーとして参加し、直進することで実運用経路（パケット・プレイヤーチケット・チャンク送信）を通して検証する。詳細は [bot/README.md](bot/README.md)。
 
 ```powershell
 # ON（MOD有効）と OFF（無効）で同一条件を再現し、MSPTを比較
@@ -84,9 +72,9 @@ src/main/java/dev/tako/conechunkloader/
   tickets/ConeTicketManager   チケット台帳・発行律速・期限回収
   event/PlayerEventHandler    ServerTick配線・テレポート検知
   command/ConeCommands        /conechunkloader
-  debug/AutoTestController    案A 仮想プレイヤー
+  debug/AutoTestController    仮想プレイヤーによる無人テスト（開発用）
   debug/MsptMonitor           MSPT常時ログ（A/B比較用）
-bot/                          案B Mineflayer bot
+bot/                          検証用Mineflayer bot
 abtest.ps1                    A/Bテストランナー
 DESIGN.md                     設計書
 ```
