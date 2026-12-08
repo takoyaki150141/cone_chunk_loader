@@ -24,7 +24,7 @@ const dirZ = Math.cos(rad)
 let chunksReceived = 0
 let chunksBytes = 0
 let posWrites = 0
-let flightStartMs = 0
+let virtualTime = 0
 let loggedIn = false
 let attempt = 0
 let retryScheduled = false
@@ -117,23 +117,21 @@ function startFlight(spawnPos) {
   const y = Math.max(spawnPos.y + 8, 100) // 地形衝突を避けて高めを飛ぶ
   const startX = spawnPos.x
   const startZ = spawnPos.z
-  flightStartMs = Date.now()
 
   console.log(`[bot] flight start: ${speedBps} b/s for ${durationSec}s dir=(${dirX.toFixed(3)}, ${dirZ.toFixed(3)})`)
 
-  let lastReport = flightStartMs
+  let lastReport = Date.now()
   let lastReportChunks = 0
-  // 送信済み時刻（秒）。setIntervalはイベントループ詰まりで発火が間引かれるため、
-  // 時刻ベースで補完して1パケットあたりの移動量を小さく保つ（そうしないと
-  // サーバーからは1秒=33ブロックのテレポートに見え、A/Bテストが unfair になる）
-  let sentUntil = 0
+  // 仮想時計方式: 1発火につき1パケット（STEP_SEC秒ぶん前進）。
+  // イベントループが遅延しても「遅れを取り戻さない」。遅延分をまとめて送ると
+  // vanillaの移動検査（累積10ブロック超で棄却+テレポート矯正。1ティック5パケット超で
+  // 累積許容量がリセットされるためバーストは必ず引っかかる）に抵触し、
+  // サーバー視点の移動が乱れて A/B テストが不正確になる。
+  // 遅延時は送信間隔が伸びるだけで、パケット間の移動量は常に一定。
   const STEP_SEC = 0.05
-  const MAX_CATCHUP = 40
 
   const timer = setInterval(() => {
-    const now = Date.now()
-    const elapsed = (now - flightStartMs) / 1000
-    if (elapsed >= durationSec) {
+    if (virtualTime >= durationSec) {
       console.log('[bot] flight done -> /stop')
       clearInterval(timer)
       printSummary()
@@ -142,19 +140,15 @@ function startFlight(spawnPos) {
       setTimeout(() => process.exit(0), 15000)
       return
     }
-    // 遅延分を小刻みのパケットで追い越す
-    let sent = 0
-    while (sentUntil < elapsed && sent < MAX_CATCHUP) {
-      sentUntil = Math.min(sentUntil + STEP_SEC, elapsed)
-      const dist = speedBps * sentUntil
-      writePosition(startX + dirX * dist, y, startZ + dirZ * dist)
-      sent++
-    }
+    virtualTime += STEP_SEC
+    const dist = speedBps * virtualTime
+    writePosition(startX + dirX * dist, y, startZ + dirZ * dist)
 
+    const now = Date.now()
     if (now - lastReport >= 5000) {
       const cps = (chunksReceived - lastReportChunks) / ((now - lastReport) / 1000)
       console.log(
-        `[bot] t=${elapsed.toFixed(0)}s chunks=${chunksReceived} (+${cps.toFixed(0)}/s, ${(chunksBytes / 1e6).toFixed(1)}MB) posWrites=${posWrites}`,
+        `[bot] t=${virtualTime.toFixed(0)}s chunks=${chunksReceived} (+${cps.toFixed(0)}/s, ${(chunksBytes / 1e6).toFixed(1)}MB) posWrites=${posWrites}`,
       )
       lastReport = now
       lastReportChunks = chunksReceived
@@ -173,9 +167,8 @@ function writePosition(x, y, z) {
 }
 
 function printSummary() {
-  const sec = flightStartMs ? (Date.now() - flightStartMs) / 1000 : 0
   console.log('=== [bot] summary ===')
   console.log(`受信チャンクパケット: ${chunksReceived} (${(chunksBytes / 1e6).toFixed(2)} MB)`)
-  console.log(`送信positionパケット: ${posWrites} (飛行${sec.toFixed(0)}秒)`)
+  console.log(`送信positionパケット: ${posWrites} (飛行${virtualTime.toFixed(0)}秒)`)
   console.log('=====================')
 }
