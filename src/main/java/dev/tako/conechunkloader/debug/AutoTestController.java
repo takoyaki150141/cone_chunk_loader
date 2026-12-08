@@ -57,6 +57,8 @@ public final class AutoTestController {
         double estDirX;
         double estDirZ;
         boolean everPaused;
+        boolean lastPaused;
+        int lastLive;
         long[] lastDesired = new long[0];
 
         Session(ServerLevel level, double x, double z, double dirX, double dirZ, double speed, int durationTicks) {
@@ -71,6 +73,8 @@ public final class AutoTestController {
     }
 
     private Session session;
+    /** システムプロパティ起動のときtrue: テスト完了後にサーバーを自動終了する。 */
+    private boolean autoStop;
 
     private AutoTestController() {
     }
@@ -115,6 +119,7 @@ public final class AutoTestController {
             double yaw = parts.length > 2 ? Double.parseDouble(parts[2]) : 0.0;
             ServerLevel level = server.overworld();
             var spawn = level.getSharedSpawnPos();
+            this.autoStop = true;
             start(level, spawn.getX() + 0.5, spawn.getZ() + 0.5, yaw, speed, seconds);
         } catch (Exception e) {
             ConeChunkLoader.LOGGER.error("[AutoTest] invalid -Dconechunkloader.autotest value: {}", prop, e);
@@ -162,6 +167,8 @@ public final class AutoTestController {
         s.newTicketsSum += newIssued;
         s.newTicketsMax = Math.max(s.newTicketsMax, newIssued);
         s.everPaused |= manager.isPaused();
+        s.lastPaused = manager.isPaused();
+        s.lastLive = manager.liveCount(VIRTUAL_UUID);
     }
 
     /** テスト終了: サマリ出力→テレポート検知確認→後始末。 */
@@ -197,14 +204,19 @@ public final class AutoTestController {
         ConeChunkLoader.LOGGER.info("[AutoTest] 後始末: 残存チケット台帳={} (期待: 0)", remaining);
         ConeChunkLoader.LOGGER.info("[AutoTest] === サマリ終了 ===");
         session = null;
+        if (autoStop) {
+            autoStop = false;
+            ConeChunkLoader.LOGGER.info("[AutoTest] 自動テスト完了につきサーバーを終了します");
+            s.level.getServer().halt(false);
+        }
     }
 
     private void report(Session s, PlayerMotionTracker.Motion motion) {
         ConeChunkLoader.LOGGER.info(
-                "[AutoTest] t={}/{} pos=({}, {}) est={}b/s dir=({}, {}) cone={} new={} paused={} msptAvg={} aheadFULL={}",
+                "[AutoTest] t={}/{} pos=({}, {}) est={}b/s dir=({}, {}) cone={} live={} new={} paused={} msptAvg={} aheadFULL={}",
                 s.elapsed, s.durationTicks, fmt(s.x, 1), fmt(s.z, 1),
                 fmt(motion.speedBlocksPerSec(), 1), fmt(s.estDirX, 2), fmt(s.estDirZ, 2),
-                s.lastDesired.length, s.lastNew, s.everPaused ? "yes" : "no",
+                s.lastDesired.length, s.lastLive, s.lastNew, s.lastPaused ? "yes" : "no",
                 fmt(msptAvg(s), 1), aheadFullCoverage(s));
     }
 

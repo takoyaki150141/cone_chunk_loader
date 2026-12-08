@@ -18,6 +18,10 @@ runs {
     configureEach {
         systemProperty 'forge.logging.markers', 'REGISTRIES'
         systemProperty 'forge.logging.console.level', 'info'
+        // ログの日本語を化けさせない（Gradleリダイレクト先もUTF-8になる）
+        jvmArgument '-Dfile.encoding=UTF-8'
+        jvmArgument '-Dstdout.encoding=UTF-8'
+        jvmArgument '-Dstderr.encoding=UTF-8'
         modSource project.sourceSets.main
         // 無人自動テスト: gradlew runServer -Pconechunkloader.autotest=<速度>,<秒数>[,<yaw>]
         if (project.hasProperty('conechunkloader.autotest')) {

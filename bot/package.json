@@ -1,0 +1,9 @@
+{
+  "name": "conechunkloader-bot",
+  "private": true,
+  "type": "module",
+  "description": "案B: 実ネットワーク接続で ConeChunkLoader を検証する Mineflayer bot",
+  "dependencies": {
+    "mineflayer": "^4.39.0"
+  }
+}
